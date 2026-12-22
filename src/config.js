@@ -1,6 +1,7 @@
 const env = process.env;
 const produccion = env.NODE_ENV === 'production';
-const lista = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
+// Quita comillas sobrantes: en algunos paneles (Railway) se guardan como parte del valor.
+const lista = (v) => (v || '').split(',').map((s) => s.trim().replace(/^["']+|["']+$/g, '')).filter(Boolean);
 
 // GOOGLE_WALLET_SA_JSON: JSON de la cuenta de servicio, en texto o en base64.
 // Alternativa más cómoda: GOOGLE_WALLET_CLIENT_EMAIL y GOOGLE_WALLET_PRIVATE_KEY (con \n literales).
@@ -14,6 +15,16 @@ function credencialesGoogle(e) {
     cuenta = JSON.parse(crudo.startsWith('{') ? crudo : Buffer.from(crudo, 'base64').toString('utf8'));
   } else return null;
   return { emisor: e.GOOGLE_WALLET_ISSUER_ID, cuenta, logoPorDefecto: e.GOOGLE_WALLET_DEFAULT_LOGO || null };
+}
+
+// Una llave mal pegada no debe tumbar toda la API: el wallet queda apagado y el motivo sale en el log.
+function credencialesGoogleSeguro(e) {
+  try {
+    return credencialesGoogle(e);
+  } catch (err) {
+    console.error(`Google Wallet desactivado: GOOGLE_WALLET_SA_JSON no es un JSON válido (${err.message})`);
+    return null;
+  }
 }
 
 export const config = {
@@ -47,7 +58,7 @@ export const config = {
         urlPublica: env.R2_PUBLIC_URL.replace(/\/+$/, ''),
       }
     : null,
-  wallet: { google: credencialesGoogle(env) },
+  wallet: { google: credencialesGoogleSeguro(env) },
   // Stripe: se activa solo con la llave, el secreto del webhook y los tres precios mensuales.
   stripe: env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET && env.STRIPE_PRICE_INICIAL && env.STRIPE_PRICE_CRECE && env.STRIPE_PRICE_PRO
     ? {

@@ -8,7 +8,9 @@ import { crearMail } from './mail.js';
 
 validarConfig();
 const db = crearDb(config.db);
-const server = createApp({ db, mail: crearMail(config), almacen: crearAlmacen(config.r2), wallet: crearWallet(config), stripe: crearStripe(config.stripe) }).listen(config.port, (err) => {
+const mail = crearMail(config);
+mail.verificar();
+const server = createApp({ db, mail, almacen: crearAlmacen(config.r2), wallet: crearWallet(config), stripe: crearStripe(config.stripe) }).listen(config.port, (err) => {
   if (err) throw err;
   console.log(`API de lealtad en http://localhost:${config.port}${config.docs.activas ? ' · documentación en /docs' : ''}`);
 });
