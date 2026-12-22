@@ -1,0 +1,135 @@
+// Google Wallet: pases de lealtad. Una cuenta emisora de darel; una clase por negocio y un objeto por tarjeta.
+// Sin librerías de Google: el JWT y el token se firman con node:crypto.
+import { createSign } from 'node:crypto';
+import { BusinessException } from '../errors.js';
+
+const API = 'https://walletobjects.googleapis.com/walletobjects/v1';
+const ALCANCE = 'https://www.googleapis.com/auth/wallet_object.issuer';
+const b64 = (x) => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url');
+
+export function firmarJwt(payload, clavePrivada) {
+  const cuerpo = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64(payload)}`;
+  return `${cuerpo}.${createSign('RSA-SHA256').update(cuerpo).sign(clavePrivada).toString('base64url')}`;
+}
+
+const texto = (valor) => ({ defaultValue: { language: 'es-MX', value: valor } });
+const imagen = (uri, descripcion) => ({ sourceUri: { uri }, contentDescription: texto(descripcion) });
+
+/** Clase del negocio: lo que se comparte en todas sus tarjetas. */
+export function claseDe(emisor, p) {
+  return {
+    id: `${emisor}.${p.negocio.id}`,
+    issuerName: p.negocio.nombre,
+    programName: p.negocio.programa,
+    programLogo: imagen(p.logo, `Logo de ${p.negocio.nombre}`),
+    hexBackgroundColor: p.negocio.colorFondo,
+    reviewStatus: 'UNDER_REVIEW',
+    countryCode: 'MX',
+    multipleDevicesAndHoldersAllowedStatus: 'ONE_USER_ALL_DEVICES',
+    ...(p.negocio.fotoUrl ? { heroImage: imagen(p.negocio.fotoUrl, 'Foto de la tarjeta') } : {}),
+    ...(p.enlaces.length ? { linksModuleData: { uris: p.enlaces } } : {}),
+  };
+}
+
+/** Objeto de una tarjeta: titular, sellos, premios y el QR que lee el escáner. */
+export function objetoDe(emisor, p) {
+  const { tarjeta } = p;
+  const modulos = [];
+  if (tarjeta.premiosPendientes.length) {
+    modulos.push({ id: 'pendientes', header: 'Premios por canjear', body: tarjeta.premiosPendientes.map((x) => x.descripcion).join('\n') });
+  }
+  if (tarjeta.proximoPremio) {
+    const { faltan, descripcion } = tarjeta.proximoPremio;
+    modulos.push({ id: 'proximo', header: 'Próximo premio', body: `${descripcion} · ${faltan === 1 ? 'te falta 1 sello' : `te faltan ${faltan} sellos`}` });
+  }
+  if (p.marcaDarel) modulos.push({ id: 'marca', header: ' ', body: 'Hecho con darel' });
+  return {
+    id: `${emisor}.${tarjeta.id}`,
+    classId: `${emisor}.${p.negocio.id}`,
+    state: p.activa ? 'ACTIVE' : 'INACTIVE',
+    accountName: tarjeta.nombre ?? 'Tarjeta dada de baja',
+    accountId: tarjeta.id.slice(0, 8).toUpperCase(),
+    loyaltyPoints: { label: 'Sellos', balance: { string: `${tarjeta.sellos} / ${tarjeta.sellosTotal}` } },
+    secondaryLoyaltyPoints: { label: 'Completadas', balance: { int: tarjeta.completadas } },
+    barcode: { type: 'QR_CODE', value: p.qr, alternateText: tarjeta.id.slice(0, 8).toUpperCase() },
+    textModulesData: modulos,
+  };
+}
+
+export function crearWalletGoogle({ emisor, cuenta, logoPorDefecto, origenWeb, http = globalThis.fetch, ahora = () => Date.now() } = {}) {
+  if (!emisor || !cuenta) {
+    const falta = async () => { throw new BusinessException('WAL-001'); };
+    return { activo: false, enlaceGuardar: falta, actualizar: async () => {} };
+  }
+  let token = null;
+
+  async function accessToken() {
+    if (token && token.vence > ahora() + 60_000) return token.valor;
+    const iat = Math.floor(ahora() / 1000);
+    const assertion = firmarJwt({ iss: cuenta.client_email, scope: ALCANCE, aud: 'https://oauth2.googleapis.com/token', iat, exp: iat + 3600 }, cuenta.private_key);
+    const r = await http('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw new Error(`Token de Google: ${r.status}`);
+    const j = await r.json();
+    token = { valor: j.access_token, vence: ahora() + j.expires_in * 1000 };
+    return token.valor;
+  }
+
+  async function llamar(metodo, ruta, cuerpo) {
+    return http(`${API}/${ruta}`, {
+      method: metodo,
+      headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' },
+      body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+      signal: AbortSignal.timeout(8000),
+    });
+  }
+
+  /** Crea el recurso; si ya existe lo actualiza. */
+  async function guardar(recurso, cuerpo) {
+    let r = await llamar('POST', recurso, cuerpo);
+    if (r.status === 409) r = await llamar('PATCH', `${recurso}/${encodeURIComponent(cuerpo.id)}`, cuerpo);
+    if (!r.ok) throw new Error(`Google Wallet ${recurso}: ${r.status} ${(await r.text()).slice(0, 300)}`);
+  }
+
+  return {
+    activo: true,
+    /** Deja lista la clase y el objeto, y devuelve el enlace "Agregar a Google Wallet". */
+    async enlaceGuardar(p) {
+      const logo = p.negocio.logoUrl ?? logoPorDefecto;
+      if (!logo) throw new BusinessException('WAL-002');
+      const datos = { ...p, logo };
+      try {
+        await guardar('loyaltyClass', claseDe(emisor, datos));
+        const objeto = objetoDe(emisor, datos);
+        await guardar('loyaltyObject', objeto);
+        const iat = Math.floor(ahora() / 1000);
+        const jwt = firmarJwt(
+          { iss: cuenta.client_email, aud: 'google', typ: 'savetowallet', iat, origins: [origenWeb], payload: { loyaltyObjects: [{ id: objeto.id }] } },
+          cuenta.private_key,
+        );
+        return `https://pay.google.com/gp/v/save/${jwt}`;
+      } catch (err) {
+        if (err instanceof BusinessException) throw err;
+        console.error(err.message);
+        throw new BusinessException('WAL-003');
+      }
+    },
+    /** Pone al día el pase y, si se pide, manda un aviso con notificación. Un 404 es un pase que aún no se guardó. */
+    async actualizar(p, mensaje) {
+      const objeto = objetoDe(emisor, p);
+      const r = await llamar('PATCH', `loyaltyObject/${encodeURIComponent(objeto.id)}`, objeto);
+      if (r.status === 404) return;
+      if (!r.ok) throw new Error(`Google Wallet PATCH: ${r.status} ${(await r.text()).slice(0, 300)}`);
+      if (mensaje) {
+        const a = await llamar('POST', `loyaltyObject/${encodeURIComponent(objeto.id)}/addMessage`, {
+          message: { header: mensaje.titulo, body: mensaje.cuerpo, messageType: 'TEXT_AND_NOTIFY' },
+        });
+        if (!a.ok) throw new Error(`Google Wallet addMessage: ${a.status}`);
+      }
+    },
+  };
+}

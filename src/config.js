@@ -2,6 +2,20 @@ const env = process.env;
 const produccion = env.NODE_ENV === 'production';
 const lista = (v) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
 
+// GOOGLE_WALLET_SA_JSON: JSON de la cuenta de servicio, en texto o en base64.
+// Alternativa más cómoda: GOOGLE_WALLET_CLIENT_EMAIL y GOOGLE_WALLET_PRIVATE_KEY (con \n literales).
+function credencialesGoogle(e) {
+  if (!e.GOOGLE_WALLET_ISSUER_ID) return null;
+  let cuenta;
+  if (e.GOOGLE_WALLET_CLIENT_EMAIL && e.GOOGLE_WALLET_PRIVATE_KEY) {
+    cuenta = { client_email: e.GOOGLE_WALLET_CLIENT_EMAIL, private_key: e.GOOGLE_WALLET_PRIVATE_KEY.replace(/\\n/g, '\n') };
+  } else if (e.GOOGLE_WALLET_SA_JSON) {
+    const crudo = e.GOOGLE_WALLET_SA_JSON.trim();
+    cuenta = JSON.parse(crudo.startsWith('{') ? crudo : Buffer.from(crudo, 'base64').toString('utf8'));
+  } else return null;
+  return { emisor: e.GOOGLE_WALLET_ISSUER_ID, cuenta, logoPorDefecto: e.GOOGLE_WALLET_DEFAULT_LOGO || null };
+}
+
 export const config = {
   produccion,
   port: Number(env.PORT) || 3000,
@@ -20,6 +34,26 @@ export const config = {
         port: Number(env.SMTP_PORT) || 465,
         secure: env.SMTP_SECURE !== 'false',
         auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
+      }
+    : null,
+  // Cloudflare R2. Sin estas variables la subida de imágenes responde IMG-001.
+  r2: (env.R2_ENDPOINT || env.R2_ACCOUNT_ID) && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET && env.R2_PUBLIC_URL
+    ? {
+        // R2_ENDPOINT (la URL de la API S3 que muestra Cloudflare) tiene prioridad sobre R2_ACCOUNT_ID.
+        endpoint: env.R2_ENDPOINT ? env.R2_ENDPOINT.replace(/\/+$/, '') : `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+        accessKeyId: env.R2_ACCESS_KEY_ID,
+        secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+        bucket: env.R2_BUCKET,
+        urlPublica: env.R2_PUBLIC_URL.replace(/\/+$/, ''),
+      }
+    : null,
+  wallet: { google: credencialesGoogle(env) },
+  // Stripe: se activa solo con la llave, el secreto del webhook y los tres precios mensuales.
+  stripe: env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET && env.STRIPE_PRICE_INICIAL && env.STRIPE_PRICE_CRECE && env.STRIPE_PRICE_PRO
+    ? {
+        secretKey: env.STRIPE_SECRET_KEY,
+        webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+        precios: { inicial: env.STRIPE_PRICE_INICIAL, crece: env.STRIPE_PRICE_CRECE, pro: env.STRIPE_PRICE_PRO },
       }
     : null,
   mailFrom: env.MAIL_FROM || 'Lealtad darel <no-reply@darel.mx>',

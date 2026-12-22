@@ -46,7 +46,7 @@ async function autorizar(def, db, req) {
   return sesion;
 }
 
-export function montar(rutas, { db, mail, limites }) {
+export function montar(rutas, { db, mail, almacen, wallet, stripe, limites }) {
   const router = Router();
   for (const def of rutas) {
     const previos = limites && def.limite ? [limitador(def.limite)] : [];
@@ -54,7 +54,7 @@ export function montar(rutas, { db, mail, limites }) {
       const sesion = await autorizar(def, db, req);
       const datos = validar(def, req);
       res.status(def.estado ?? 200);
-      res.json(await def.manejar({ ...datos, sesion, db, mail, req, res }));
+      res.json(await def.manejar({ ...datos, sesion, db, mail, almacen, wallet, stripe, req, res }));
     });
   }
   router.use(manejadorDeErrores);

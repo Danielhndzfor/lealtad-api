@@ -10,6 +10,7 @@ export const ETIQUETAS = [
   { name: 'Autenticación', description: 'Registro, sesiones, contraseñas e invitaciones.' },
   { name: 'Negocio', description: 'Perfil del negocio.' },
   { name: 'Programa', description: 'Diseño de la tarjeta, sellos y premios.' },
+  { name: 'Suscripción', description: 'Contratar paquete, pago y portal de cobro (Stripe).' },
   { name: 'Equipo', description: 'Personal que usa el escáner.' },
   { name: 'Clientes', description: 'Clientes del negocio.' },
   { name: 'Panel', description: 'Cifras semanales.' },

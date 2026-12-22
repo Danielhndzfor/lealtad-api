@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BusinessException } from '../errors.js';
 import { versionConPremios, versionVigente, vistaTarjeta } from '../lib/dominio.js';
+import { sincronizarPase } from '../lib/wallet.js';
 import { aplicarSellos } from '../lib/sellos.js';
 import { hmac } from '../security.js';
 import { EJEMPLO_TARJETA, id, obj, patron, texto } from './campos.js';
@@ -90,7 +91,7 @@ export default [
     body: obj({ operacionId, confirmar: z.boolean().default(false) }),
     errores: ['TAR-001', 'TAR-002', 'TAR-006'],
     ejemplo: { ...EJEMPLO_MOVIMIENTO, motivo: 'visita', premiosGanados: ['Galleta'], completo: false },
-    async manejar({ db, sesion, params, body, res }) {
+    async manejar({ db, sesion, params, body, res, wallet }) {
       const r = await db.tx(sesion.usuarioId, async (t) => {
         const tarjeta = await bloquear(t, sesion.negocioId, params.id);
         const previo = await repetida(t, sesion.negocioId, body.operacionId, tarjeta.id, 'sello');
@@ -128,6 +129,7 @@ export default [
         return { repetido: false, movimientoId: m.id, motivo, premiosGanados: paso.ganados, completo: paso.completadas > 0 };
       });
       if (r.repetido) res.status(200);
+      else sincronizarPase({ db, wallet }, params.id, { premios: r.premiosGanados });
       return { ...r, tarjeta: await vistaTarjeta(db, params.id) };
     },
   },
@@ -139,7 +141,7 @@ export default [
     body: obj({ operacionId }),
     errores: ['TAR-003', 'TAR-004', 'TAR-006'],
     ejemplo: EJEMPLO_MOVIMIENTO,
-    async manejar({ db, sesion, params, body, res }) {
+    async manejar({ db, sesion, params, body, res, wallet }) {
       const r = await db.tx(sesion.usuarioId, async (t) => {
         const premio = await t.una(
           `SELECT g.tarjeta_id FROM premios_ganados g JOIN tarjetas t ON t.id = g.tarjeta_id WHERE g.id = $1 AND t.negocio_id = $2 AND t.activa`,
@@ -162,6 +164,7 @@ export default [
       });
       if (r.repetido) res.status(200);
       const { tarjetaId, ...resto } = r;
+      if (!r.repetido) sincronizarPase({ db, wallet }, tarjetaId);
       return { ...resto, tarjeta: await vistaTarjeta(db, tarjetaId) };
     },
   },
@@ -172,7 +175,7 @@ export default [
     params: id,
     errores: ['TAR-005'],
     ejemplo: { tarjeta: EJEMPLO_TARJETA },
-    async manejar({ db, sesion, params }) {
+    async manejar({ db, sesion, params, wallet }) {
       const tarjetaId = await db.tx(sesion.usuarioId, async (t) => {
         const hallado = await t.una('SELECT tarjeta_id FROM movimientos WHERE id = $1 AND negocio_id = $2', [params.id, sesion.negocioId]);
         if (!hallado) throw new BusinessException('TAR-005');
@@ -203,6 +206,7 @@ export default [
         );
         return tarjeta.id;
       });
+      sincronizarPase({ db, wallet }, tarjetaId);
       return { tarjeta: await vistaTarjeta(db, tarjetaId) };
     },
   },

@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { BusinessException } from '../errors.js';
 import { consumirCodigo, enviarCodigo, suscripcionDe, versionVigente, vistaTarjeta } from '../lib/dominio.js';
+import { cargarPase } from '../lib/wallet.js';
 import { nuevoToken, sha256 } from '../security.js';
 import { acepta, codigo, correo, EJEMPLO_TARJETA, obj, slug, texto } from './campos.js';
 
@@ -121,6 +122,28 @@ export default [
       );
       if (!t) throw new BusinessException('TAR-001');
       return { negocio: await aspecto(db, await negocioPublico(db, t.slug)), ...(await vistaTarjeta(db, t.id)), qr: t.qr_token };
+    },
+  },
+  {
+    metodo: 'post', ruta: '/api/publico/tarjetas/:acceso/wallet/google', tag, acceso, limite,
+    resumen: 'Agregar mi tarjeta a Google Wallet',
+    descripcion: 'Prepara el pase y devuelve el enlace "Agregar a Google Wallet". El pase muestra el nombre del titular, los sellos, los premios y el QR. Después se actualiza solo con cada sello o canje.',
+    params: obj({ acceso: z.string().regex(/^[\w-]{20,64}$/) }),
+    errores: ['TAR-001', 'WAL-001', 'WAL-002', 'WAL-003'],
+    ejemplo: { url: 'https://pay.google.com/gp/v/save/eyJ...' },
+    async manejar({ db, params, wallet }) {
+      const t = await db.una(
+        `SELECT t.id FROM tarjetas t JOIN negocios n ON n.id = t.negocio_id
+          WHERE t.acceso_hash = $1 AND t.activa AND n.estado = 'activo'`,
+        [sha256(params.acceso)],
+      );
+      if (!t) throw new BusinessException('TAR-001');
+      const url = await wallet.google.enlaceGuardar(await cargarPase(db, t.id));
+      await db.query(
+        `INSERT INTO pases_wallet (tarjeta_id, plataforma) VALUES ($1, 'google') ON CONFLICT DO NOTHING`,
+        [t.id],
+      );
+      return { url };
     },
   },
   {

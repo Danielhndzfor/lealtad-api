@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { config } from '../config.js';
 import { BusinessException } from '../errors.js';
+import { LIMITES, TIPOS } from '../lib/almacen.js';
 import { enviarCodigo, exigirFuncion, versionVigente } from '../lib/dominio.js';
+import { PAQUETES_DE_PAGO, prueba } from '../lib/stripe.js';
 import { correo, id, obj, patron, texto } from './campos.js';
 
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/).describe('Color en formato #rrggbb');
@@ -15,8 +17,9 @@ const datosNegocio = (db, negocioId) =>
 
 async function programaCompleto(db, negocioId) {
   const p = await db.una(
-    `SELECT nombre, color_fondo AS "colorFondo", color_texto AS "colorTexto", icono, enlaces, bienvenida, dias_dobles AS "diasDobles"
-       FROM programas WHERE negocio_id = $1`,
+    `SELECT p.nombre, p.color_fondo AS "colorFondo", p.color_texto AS "colorTexto", p.icono, p.enlaces, p.bienvenida,
+            p.dias_dobles AS "diasDobles", n.logo_url AS "logoUrl", p.foto_url AS "fotoUrl"
+       FROM programas p JOIN negocios n ON n.id = p.negocio_id WHERE p.negocio_id = $1`,
     [negocioId],
   );
   const version = await versionVigente(db, negocioId);
@@ -24,7 +27,7 @@ async function programaCompleto(db, negocioId) {
 }
 
 const EJEMPLO_PROGRAMA = {
-  nombre: 'Café Luna', colorFondo: '#303b65', colorTexto: '#ffffff', icono: 'cafe',
+  nombre: 'Café Luna', colorFondo: '#303b65', colorTexto: '#ffffff', icono: 'cafe', logoUrl: null, fotoUrl: null,
   enlaces: { instagram: 'https://instagram.com/cafeluna' }, bienvenida: true, diasDobles: [2], publicado: true,
   enlaceRegistro: 'https://lealtad.darel.mx/n/cafe-luna',
   version: { id: 'uuid', numero: 1, sellosTotal: 5, premios: [{ enSello: 5, descripcion: 'Café gratis' }] },
@@ -112,6 +115,122 @@ export default [
         }
       });
       return programaCompleto(db, sesion.negocioId);
+    },
+  },
+  {
+    metodo: 'post', ruta: '/api/negocio/imagenes/subida', tag: 'Programa', acceso: 'programa.editar', requiereVigencia: true,
+    resumen: 'Pedir permiso para subir una imagen',
+    descripcion: 'Devuelve una URL firmada y de corta vida. Sube el archivo con `PUT` a esa URL, con el mismo `Content-Type` y exactamente `tamano` bytes, y luego llama a `/api/negocio/imagenes/confirmar`. Logo: hasta 1 MB. Foto: hasta 3 MB (desde Crece). Formatos: PNG, JPG o WebP.',
+    body: obj({
+      tipo: z.enum(['logo', 'foto']),
+      contentType: z.enum(Object.keys(TIPOS)),
+      tamano: z.int().min(1).describe('Tamaño del archivo en bytes'),
+    }).refine((b) => b.tamano <= LIMITES[b.tipo], { message: 'El archivo supera el tamaño permitido', path: ['tamano'] }),
+    errores: ['PLAN-001', 'IMG-001'],
+    ejemplo: { clave: 'negocios/uuid/logo-uuid.png', url: 'https://...r2.cloudflarestorage.com/...', metodo: 'PUT', vence: 300 },
+    async manejar({ sesion, almacen, body }) {
+      if (body.tipo === 'foto') exigirFuncion(sesion.suscripcion, 'foto');
+      const firma = await almacen.firmarSubida({ negocioId: sesion.negocioId, ...body });
+      return { ...firma, metodo: 'PUT' };
+    },
+  },
+  {
+    metodo: 'post', ruta: '/api/negocio/imagenes/confirmar', tag: 'Programa', acceso: 'programa.editar', requiereVigencia: true,
+    resumen: 'Confirmar la imagen subida',
+    descripcion: 'Comprueba que el archivo existe, su tipo y tamaño, y lo asigna al programa. Reemplaza y borra la imagen anterior.',
+    body: obj({ clave: z.string().max(200), tipo: z.enum(['logo', 'foto']) }),
+    errores: ['PLAN-001', 'IMG-001', 'IMG-002', 'IMG-003'],
+    ejemplo: EJEMPLO_PROGRAMA,
+    async manejar({ db, sesion, almacen, body }) {
+      if (body.tipo === 'foto') exigirFuncion(sesion.suscripcion, 'foto');
+      // Solo claves que esta misma API firmó para este negocio y esta clase de imagen.
+      const propia = new RegExp(`^negocios/${sesion.negocioId}/${body.tipo}-[0-9a-f-]{36}\\.(png|jpg|webp)$`);
+      if (!propia.test(body.clave)) throw new BusinessException('IMG-002');
+      const url = await almacen.verificar({ clave: body.clave, tipo: body.tipo });
+      const anterior = await db.tx(sesion.usuarioId, async (t) => {
+        if (body.tipo === 'logo') {
+          const antes = await t.una('SELECT logo_url FROM negocios WHERE id = $1 FOR UPDATE', [sesion.negocioId]);
+          await t.query('UPDATE negocios SET logo_url = $2 WHERE id = $1', [sesion.negocioId, url]);
+          return antes.logo_url;
+        }
+        const antes = await t.una('SELECT foto_url FROM programas WHERE negocio_id = $1 FOR UPDATE', [sesion.negocioId]);
+        await t.query('UPDATE programas SET foto_url = $2 WHERE negocio_id = $1', [sesion.negocioId, url]);
+        return antes.foto_url;
+      });
+      if (anterior && anterior !== url) await almacen.borrar(anterior);
+      return programaCompleto(db, sesion.negocioId);
+    },
+  },
+  {
+    metodo: 'delete', ruta: '/api/negocio/imagenes/:tipo', tag: 'Programa', acceso: 'programa.editar', requiereVigencia: true,
+    resumen: 'Quitar el logo o la foto',
+    params: obj({ tipo: z.enum(['logo', 'foto']) }),
+    ejemplo: EJEMPLO_PROGRAMA,
+    async manejar({ db, sesion, almacen, params }) {
+      const anterior = await db.tx(sesion.usuarioId, async (t) => {
+        if (params.tipo === 'logo') {
+          const antes = await t.una('SELECT logo_url FROM negocios WHERE id = $1 FOR UPDATE', [sesion.negocioId]);
+          await t.query('UPDATE negocios SET logo_url = NULL WHERE id = $1', [sesion.negocioId]);
+          return antes.logo_url;
+        }
+        const antes = await t.una('SELECT foto_url FROM programas WHERE negocio_id = $1 FOR UPDATE', [sesion.negocioId]);
+        await t.query('UPDATE programas SET foto_url = NULL WHERE negocio_id = $1', [sesion.negocioId]);
+        return antes.foto_url;
+      });
+      await almacen.borrar(anterior);
+      return programaCompleto(db, sesion.negocioId);
+    },
+  },
+  {
+    metodo: 'get', ruta: '/api/negocio/suscripcion', tag: 'Suscripción', acceso: 'negocio.editar',
+    resumen: 'Ver mi suscripción',
+    descripcion: 'Paquete actual, hasta cuándo está pagado y si ya tiene cobro en línea.',
+    ejemplo: { paquete: 'crece', venceEn: '2027-01-20', esPrueba: false, vigente: true, cobroActivo: true, cobroDisponible: true },
+    async manejar({ db, sesion, stripe }) {
+      const { paquete, venceEn, esPrueba, vigente } = sesion.suscripcion;
+      const n = await db.una('SELECT stripe_subscription_id AS s FROM negocios WHERE id = $1', [sesion.negocioId]);
+      return { paquete, venceEn, esPrueba, vigente, cobroActivo: Boolean(n.s), cobroDisponible: stripe.activo };
+    },
+  },
+  {
+    metodo: 'post', ruta: '/api/negocio/suscripcion/checkout', tag: 'Suscripción', acceso: 'negocio.editar',
+    resumen: 'Contratar o cambiar de paquete',
+    descripcion: 'Devuelve el enlace de pago de Stripe. Si al negocio le queda prueba gratis (más de 2 días), el primer cobro se hace hasta que termine. Mensual, en pesos mexicanos.',
+    body: obj({ paquete: z.enum(PAQUETES_DE_PAGO) }),
+    errores: ['PAG-001', 'PAG-002'],
+    ejemplo: { url: 'https://checkout.stripe.com/c/pay/cs_test_...' },
+    async manejar({ db, sesion, body, stripe }) {
+      if (!stripe.activo) throw new BusinessException('PAG-001');
+      let { s: clienteId, nombre } = await db.una('SELECT stripe_customer_id AS s, nombre FROM negocios WHERE id = $1', [sesion.negocioId]);
+      if (!clienteId) {
+        const { correo } = await db.una('SELECT correo FROM usuarios WHERE id = $1', [sesion.usuarioId]);
+        clienteId = (await stripe.crearCliente({ correo, nombre, negocioId: sesion.negocioId })).id;
+        await db.query('UPDATE negocios SET stripe_customer_id = $2 WHERE id = $1 AND stripe_customer_id IS NULL', [sesion.negocioId, clienteId]);
+        // Si dos solicitudes se cruzaron, vale la que ganó.
+        clienteId = (await db.una('SELECT stripe_customer_id AS s FROM negocios WHERE id = $1', [sesion.negocioId])).s;
+      }
+      const sesionPago = await stripe.checkout({
+        clienteId,
+        paquete: body.paquete,
+        pruebaHasta: prueba(sesion.suscripcion),
+        urlExito: `${config.webUrl}/suscripcion?pago=ok`,
+        urlCancelar: `${config.webUrl}/suscripcion?pago=cancelado`,
+      });
+      return { url: sesionPago.url };
+    },
+  },
+  {
+    metodo: 'post', ruta: '/api/negocio/suscripcion/portal', tag: 'Suscripción', acceso: 'negocio.editar',
+    resumen: 'Administrar mi cobro',
+    descripcion: 'Devuelve el enlace al portal de Stripe: cambiar tarjeta, ver facturas o cancelar.',
+    errores: ['PAG-001', 'PAG-002', 'PAG-003'],
+    ejemplo: { url: 'https://billing.stripe.com/p/session/...' },
+    async manejar({ db, sesion, stripe }) {
+      if (!stripe.activo) throw new BusinessException('PAG-001');
+      const n = await db.una('SELECT stripe_customer_id AS s FROM negocios WHERE id = $1', [sesion.negocioId]);
+      if (!n.s) throw new BusinessException('PAG-003');
+      const s = await stripe.portal({ clienteId: n.s, urlRegreso: `${config.webUrl}/suscripcion` });
+      return { url: s.url };
     },
   },
   {

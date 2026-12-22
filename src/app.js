@@ -4,9 +4,13 @@ import cors from 'cors';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { BusinessException, manejadorDeErrores } from './errors.js';
 import { documentar, montar } from './http.js';
+import { crearAlmacen } from './lib/almacen.js';
+import { crearStripe, webhookStripe } from './lib/stripe.js';
+import { crearWallet } from './lib/wallet.js';
 import { ETIQUETAS, RUTAS } from './routes/index.js';
 import { iguales } from './security.js';
 
@@ -27,7 +31,9 @@ function claveDocs(req, res, next) {
   res.set('WWW-Authenticate', 'Basic realm="Documentacion"').status(401).end();
 }
 
-export function createApp({ db, mail, limites = true }) {
+const PUBLICO = fileURLToPath(new URL('../public/', import.meta.url));
+
+export function createApp({ db, mail, almacen = crearAlmacen(null), wallet = crearWallet({ wallet: {}, webUrl: config.webUrl }), stripe = crearStripe(null), limites = true }) {
   const app = express();
   app.set('trust proxy', config.trustProxy);
 
@@ -40,6 +46,12 @@ export function createApp({ db, mail, limites = true }) {
   app.use(helmet());
   app.use(cors({ origin: config.corsOrigins, credentials: true }));
 
+  // Icono de la pestaña: lo piden el navegador (/favicon.ico) y la documentación (/favicon.png).
+  app.get(['/favicon.ico', '/favicon.png'], (_req, res) => {
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.sendFile('favicon.png', { root: PUBLICO, maxAge: '1d', headers: { 'Cache-Control': 'public, max-age=86400' } });
+  });
+
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
   app.get('/health/db', async (_req, res) => {
     try {
@@ -51,6 +63,8 @@ export function createApp({ db, mail, limites = true }) {
   });
 
   if (config.docs.activas) {
+    // Quien abre la dirección raíz ve la documentación.
+    app.get('/', (_req, res) => res.redirect(302, '/docs'));
     const openapi = documentar(RUTAS, ETIQUETAS);
     app.get('/openapi.json', claveDocs, (_req, res) => res.json(openapi));
     app.use('/docs', claveDocs, cspDocs, apiReference({
@@ -58,6 +72,7 @@ export function createApp({ db, mail, limites = true }) {
       // Versión fija: una publicación nueva en el CDN no cambia lo que carga la página.
       cdn: 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.0',
       pageTitle: 'API de Lealtad · darel',
+      favicon: '/favicon.png',
       // Nada de la API debe salir hacia servicios de terceros.
       telemetry: false,
       showDeveloperTools: 'never',
@@ -78,8 +93,27 @@ export function createApp({ db, mail, limites = true }) {
       handler: (_req, _res, next) => next(new BusinessException('GEN-004')),
     }));
   }
+  // Imágenes del bucket privado, con caché. R2_PUBLIC_URL apunta aquí (https://TU-API/img).
+  // Los nombres llevan un UUID nuevo en cada subida, así que la caché puede ser eterna.
+  app.get('/img/negocios/:negocioId/:archivo', async (req, res) => {
+    const { negocioId, archivo } = req.params;
+    if (!/^[0-9a-f-]{36}$/.test(negocioId) || !/^(logo|foto)-[0-9a-f-]{36}\.(png|jpg|webp)$/.test(archivo)) throw new BusinessException('GEN-003');
+    const img = await almacen.leer(`negocios/${negocioId}/${archivo}`);
+    if (!img) throw new BusinessException('GEN-003');
+    res.set({
+      'Content-Type': img.tipo,
+      'Content-Length': img.tamano,
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    img.cuerpo.pipe(res);
+  });
+
+  // El webhook necesita el cuerpo sin tocar para verificar la firma, así que va antes del JSON.
+  app.post('/api/webhooks/stripe', express.raw({ type: 'application/json', limit: '1mb' }), webhookStripe({ db, stripe }));
   app.use(express.json({ limit: '20kb', strict: true }));
-  app.use(montar(RUTAS, { db, mail, limites }));
+  app.use(montar(RUTAS, { db, mail, almacen, wallet, stripe, limites }));
 
   app.use(() => {
     throw new BusinessException('GEN-003');
