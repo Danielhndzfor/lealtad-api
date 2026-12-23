@@ -67,6 +67,10 @@ export const config = {
         precios: { inicial: env.STRIPE_PRICE_INICIAL, crece: env.STRIPE_PRICE_CRECE, pro: env.STRIPE_PRICE_PRO },
       }
     : null,
+  // API de correo de Hostinger por HTTPS (para hosts que bloquean SMTP). Tiene prioridad sobre SMTP.
+  hostingerMail: env.HOSTINGER_MAIL_TOKEN && env.HOSTINGER_MAILBOX_ID
+    ? { token: env.HOSTINGER_MAIL_TOKEN, mailboxId: env.HOSTINGER_MAILBOX_ID }
+    : null,
   mailFrom: env.MAIL_FROM || 'Lealtad darel <no-reply@darel.mx>',
   db: {
     // Con DATABASE_URL (p. ej. Railway) se usa esa cadena; si no, las variables DB_*.
@@ -93,7 +97,7 @@ export function validarConfig() {
   if (config.corsOrigins.includes('*')) faltas.push('CORS_ORIGIN no puede ser "*"');
   if (produccion) {
     if (!config.db.connectionString && !config.db.password) faltas.push('DATABASE_URL o DB_PASSWORD');
-    if (!config.smtp) faltas.push('SMTP_HOST');
+    if (!config.smtp && !config.hostingerMail) faltas.push('SMTP_HOST o HOSTINGER_MAIL_TOKEN');
     if (!config.corsOrigins.length) faltas.push('CORS_ORIGIN');
     if (config.docs.activas && !(config.docs.usuario && config.docs.password)) faltas.push('DOCS_USER y DOCS_PASSWORD');
   }
