@@ -39,7 +39,7 @@ describe('Google Wallet', () => {
     assert.equal(o.secondaryLoyaltyPoints.balance.int, 1);
     assert.deepEqual(o.barcode, { type: 'QR_CODE', value: 'qr-secreto', alternateText: 'ABCDEF12' });
     assert.equal(o.classId, `${EMISOR}.neg-1`);
-    assert.match(o.textModulesData.map((m) => m.body).join('|'), /Galleta.*Te faltan 2 sellos: Café gratis.*Hecho con darel/s);
+    assert.match(o.textModulesData.map((m) => m.body).join('|'), /Galleta.*te faltan 2 sellos.*Hecho con darel/s);
     assert.equal(objetoDe(EMISOR, pase({ activa: false })).state, 'INACTIVE');
   });
 
@@ -112,17 +112,9 @@ describe('Google Wallet', () => {
   });
 });
 
-test('los sellos van como símbolos bajo el título; titular y sellos arriba del QR', () => {
-  const p = pase();
-  p.negocio.icono = 'estrella';
-  p.tarjeta.premios = [{ enSello: 5, descripcion: 'Café gratis' }];
-  p.negocio.premio = 'Café gratis';
-  const o = objetoDe(EMISOR, p);
-  assert.equal(o.textModulesData.find((m) => m.id === 'sellos').body, '★ ★ ★ ○ 🎁');
-  assert.equal(o.textModulesData.some((m) => m.id === 'proximo'), false); // un solo premio: ya está en el título
+test('los sellos van grandes en la banda de abajo y no queda nada arriba del QR', () => {
+  const o = objetoDe(EMISOR, { ...pase(), sellosUrl: 'https://api.example/s.png' });
+  assert.equal(o.heroImage.sourceUri.uri, 'https://api.example/s.png');
   assert.deepEqual(o.imageModulesData, []);
-  assert.equal(o.heroImage, null);
-  const c = claseDe(EMISOR, { ...p, logo: 'https://api.example/l.png' }).classTemplateInfo;
-  assert.equal(c.cardBarcodeSectionDetails.firstTopDetail.fieldSelector.fields[0].fieldPath, 'object.accountName');
-  assert.equal(c.cardBarcodeSectionDetails.secondTopDetail.fieldSelector.fields[0].fieldPath, 'object.loyaltyPoints.balance');
+  assert.equal(claseDe(EMISOR, { ...pase(), logo: 'https://api.example/l.png' }).classTemplateInfo.cardBarcodeSectionDetails, null);
 });

@@ -1,6 +1,6 @@
 // Une la tarjeta de la base con los pases de wallet.
 import { config } from '../config.js';
-import { hmac } from '../security.js';
+import { hmac, sha256 } from '../security.js';
 import { suscripcionDe, versionVigente, vistaTarjeta } from './dominio.js';
 import { crearWalletGoogle } from './wallet-google.js';
 
@@ -21,6 +21,14 @@ export async function datosSellos(db, tarjetaId) {
 }
 
 export const firmaSellos = (tarjetaId) => hmac(`sellos|${tarjetaId}`).slice(0, 32);
+
+/** Dirección pública de la imagen. Cambia con cada sello para que Google no use la copia anterior. */
+async function urlSellos(db, tarjetaId) {
+  if (!config.apiUrl) return null;
+  // 'v4' es la versión del dibujo: súbela al cambiarlo para que no se quede la imagen guardada.
+  const version = sha256(`v4|${JSON.stringify(await datosSellos(db, tarjetaId))}`).slice(0, 12);
+  return `${config.apiUrl}/img/sellos/${tarjetaId}/${firmaSellos(tarjetaId)}.png?v=${version}`;
+}
 
 /** Todo lo que un pase necesita saber de una tarjeta, respetando el paquete del negocio. */
 export async function cargarPase(db, tarjetaId) {
@@ -44,6 +52,7 @@ export async function cargarPase(db, tarjetaId) {
     qr: t.qr_token,
     marcaDarel: !funciones.includes('sin_marca'),
     enlaces,
+    sellosUrl: await urlSellos(db, tarjetaId),
     negocio: {
       premio, icono: t.icono, id: t.negocio_id, nombre: t.nombre, programa: t.programa, colorFondo: t.colorFondo, logoUrl: t.logoUrl,
       fotoUrl: funciones.includes('foto') ? t.fotoUrl : null,

@@ -15,24 +15,12 @@ export function firmarJwt(payload, clavePrivada) {
 const texto = (valor) => ({ defaultValue: { language: 'es-MX', value: valor } });
 const imagen = (uri, descripcion) => ({ sourceUri: { uri }, contentDescription: texto(descripcion) });
 
-// Portada del pase: título (premio), sellos como símbolos, titular y conteo arriba del QR.
-const campo = (fieldPath) => ({ fields: [{ fieldPath }] });
-const PORTADA = [{ oneItem: { item: { firstValue: campo("object.textModulesData['sellos']") } } }];
-const JUNTO_AL_QR = {
-  firstTopDetail: { fieldSelector: campo('object.accountName') },
-  secondTopDetail: { fieldSelector: campo('object.loyaltyPoints.balance') },
-  firstBottomDetail: { fieldSelector: campo("object.textModulesData['proximo']") },
-};
-
-// Símbolo de cada icono del programa. El texto del pase no admite dibujos: lo pendiente es un círculo vacío.
-const SIMBOLOS = { circulo: '●', estrella: '★', corazon: '♥', cafe: '☕', pan: '🥐', hamburguesa: '🥪', tijeras: '✂' };
-
-function filaDeSellos({ sellos, sellosTotal, premios = [] }, icono) {
-  return Array.from({ length: sellosTotal }, (_, i) => {
-    if (i < sellos) return SIMBOLOS[icono] ?? SIMBOLOS.circulo;
-    return premios.some((p) => p.enSello === i + 1) ? '🎁' : '○';
-  }).join(' ');
-}
+// Portada del pase: titular y sellos arriba, próximo premio debajo.
+const campo = (fieldPath) => ({ firstValue: { fields: [{ fieldPath }] } });
+const PORTADA = [
+  { twoItems: { startItem: campo('object.accountName'), endItem: campo('object.loyaltyPoints.balance') } },
+  { oneItem: { item: campo("object.textModulesData['proximo']") } },
+];
 
 /** Clase del negocio: lo que se comparte en todas sus tarjetas. */
 export function claseDe(emisor, p) {
@@ -44,7 +32,8 @@ export function claseDe(emisor, p) {
     accountNameLabel: 'Titular',
     classTemplateInfo: {
       cardTemplateOverride: { cardRowTemplateInfos: PORTADA },
-      cardBarcodeSectionDetails: JUNTO_AL_QR,
+      // Nada pegado al QR: Google limita esa zona a 20 dp. El null la borra de las clases ya creadas.
+      cardBarcodeSectionDetails: null,
     },
     programLogo: imagen(p.logo, `Logo de ${p.negocio.nombre}`),
     hexBackgroundColor: p.negocio.colorFondo,
@@ -59,16 +48,13 @@ export function claseDe(emisor, p) {
 /** Objeto de una tarjeta: titular, sellos, premios y el QR que lee el escáner. */
 export function objetoDe(emisor, p) {
   const { tarjeta } = p;
-  // Encabezado invisible: la fila de símbolos se entiende sola.
-  const modulos = [{ id: 'sellos', header: '\u200B', body: filaDeSellos(tarjeta, p.negocio.icono) }];
+  const modulos = [];
   if (tarjeta.premiosPendientes.length) {
     modulos.push({ id: 'pendientes', header: 'Premios por canjear', body: tarjeta.premiosPendientes.map((x) => x.descripcion).join('\n') });
   }
-  // Con un solo premio el título ya lo dice. Se muestra si hay varios o si la tarjeta conserva reglas anteriores.
-  const proximo = tarjeta.proximoPremio;
-  if (proximo && (tarjeta.premios?.length !== 1 || proximo.descripcion !== p.negocio.premio)) {
-    const falta = proximo.faltan === 1 ? 'Te falta 1 sello' : `Te faltan ${proximo.faltan} sellos`;
-    modulos.push({ id: 'proximo', header: 'Próximo premio', body: `${falta}: ${proximo.descripcion}` });
+  if (tarjeta.proximoPremio) {
+    const { faltan, descripcion } = tarjeta.proximoPremio;
+    modulos.push({ id: 'proximo', header: 'Próximo premio', body: `${descripcion} · ${faltan === 1 ? 'te falta 1 sello' : `te faltan ${faltan} sellos`}` });
   }
   if (p.marcaDarel) modulos.push({ id: 'marca', header: ' ', body: 'Hecho con darel' });
   return {
@@ -81,9 +67,8 @@ export function objetoDe(emisor, p) {
     secondaryLoyaltyPoints: { label: 'Completadas', balance: { int: tarjeta.completadas } },
     barcode: { type: 'QR_CODE', value: p.qr, alternateText: tarjeta.id.slice(0, 8).toUpperCase() },
     textModulesData: modulos,
-    // Quita las imágenes de sellos de los pases creados con diseños anteriores.
-    imageModulesData: [],
-    heroImage: null,
+    // Los sellos van en la banda ancha, debajo del QR (sustituye la foto del negocio). imageModulesData vacío limpia pases anteriores.
+    ...(p.sellosUrl ? { heroImage: imagen(p.sellosUrl, `${tarjeta.sellos} de ${tarjeta.sellosTotal} sellos`), imageModulesData: [] } : {}),
   };
 }
 
