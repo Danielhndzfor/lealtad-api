@@ -39,7 +39,7 @@ describe('Google Wallet', () => {
     assert.equal(o.secondaryLoyaltyPoints.balance.int, 1);
     assert.deepEqual(o.barcode, { type: 'QR_CODE', value: 'qr-secreto', alternateText: 'ABCDEF12' });
     assert.equal(o.classId, `${EMISOR}.neg-1`);
-    assert.match(o.textModulesData.map((m) => m.body).join('|'), /Galleta.*te faltan 2 sellos.*Hecho con darel/s);
+    assert.match(o.textModulesData.map((m) => m.body).join('|'), /Galleta.*Te faltan 2 sellos: Café gratis.*Hecho con darel/s);
     assert.equal(objetoDe(EMISOR, pase({ activa: false })).state, 'INACTIVE');
   });
 
@@ -82,6 +82,12 @@ describe('Google Wallet', () => {
     assert.deepEqual(titulos, ['\u200B', 'Café Luna']);
   });
 
+  test('el título es el premio final del negocio', () => {
+    const p = { ...pase(), logo: 'https://img.mx/logo.png' };
+    p.negocio.premio = 'Café gratis';
+    assert.equal(claseDe(EMISOR, p).programName, 'Gana: Café gratis');
+  });
+
   test('un error de Google se traduce a WAL-003 sin filtrar su texto', async () => {
     const sim = simulador({ ...TOKEN, 'POST /walletobjects/v1/loyaltyClass': { status: 500 } });
     await assert.rejects(() => crear(sim).enlaceGuardar(pase()), { codigo: 'WAL-003' });
@@ -106,9 +112,17 @@ describe('Google Wallet', () => {
   });
 });
 
-test('los sellos van en la banda ancha, no en la franja de 20 dp arriba del QR', () => {
-  const o = objetoDe(EMISOR, { ...pase(), sellosUrl: 'https://api.example/s.png' });
-  assert.equal(o.heroImage.sourceUri.uri, 'https://api.example/s.png');
+test('los sellos van como símbolos bajo el título; titular y sellos arriba del QR', () => {
+  const p = pase();
+  p.negocio.icono = 'estrella';
+  p.tarjeta.premios = [{ enSello: 5, descripcion: 'Café gratis' }];
+  p.negocio.premio = 'Café gratis';
+  const o = objetoDe(EMISOR, p);
+  assert.equal(o.textModulesData.find((m) => m.id === 'sellos').body, '★ ★ ★ ○ 🎁');
+  assert.equal(o.textModulesData.some((m) => m.id === 'proximo'), false); // un solo premio: ya está en el título
   assert.deepEqual(o.imageModulesData, []);
-  assert.equal(claseDe(EMISOR, { ...pase(), logo: 'https://api.example/l.png' }).classTemplateInfo.cardBarcodeSectionDetails, null);
+  assert.equal(o.heroImage, null);
+  const c = claseDe(EMISOR, { ...p, logo: 'https://api.example/l.png' }).classTemplateInfo;
+  assert.equal(c.cardBarcodeSectionDetails.firstTopDetail.fieldSelector.fields[0].fieldPath, 'object.accountName');
+  assert.equal(c.cardBarcodeSectionDetails.secondTopDetail.fieldSelector.fields[0].fieldPath, 'object.loyaltyPoints.balance');
 });

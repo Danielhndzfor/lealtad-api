@@ -15,25 +15,36 @@ export function firmarJwt(payload, clavePrivada) {
 const texto = (valor) => ({ defaultValue: { language: 'es-MX', value: valor } });
 const imagen = (uri, descripcion) => ({ sourceUri: { uri }, contentDescription: texto(descripcion) });
 
-// Portada del pase: titular y sellos arriba, próximo premio debajo.
-const campo = (fieldPath) => ({ firstValue: { fields: [{ fieldPath }] } });
-const PORTADA = [
-  { twoItems: { startItem: campo('object.accountName'), endItem: campo('object.loyaltyPoints.balance') } },
-  { oneItem: { item: campo("object.textModulesData['proximo']") } },
-];
+// Portada del pase: título (premio), sellos como símbolos, titular y conteo arriba del QR.
+const campo = (fieldPath) => ({ fields: [{ fieldPath }] });
+const PORTADA = [{ oneItem: { item: { firstValue: campo("object.textModulesData['sellos']") } } }];
+const JUNTO_AL_QR = {
+  firstTopDetail: { fieldSelector: campo('object.accountName') },
+  secondTopDetail: { fieldSelector: campo('object.loyaltyPoints.balance') },
+  firstBottomDetail: { fieldSelector: campo("object.textModulesData['proximo']") },
+};
+
+// Símbolo de cada icono del programa. El texto del pase no admite dibujos: lo pendiente es un círculo vacío.
+const SIMBOLOS = { circulo: '●', estrella: '★', corazon: '♥', cafe: '☕', pan: '🥐', hamburguesa: '🥪', tijeras: '✂' };
+
+function filaDeSellos({ sellos, sellosTotal, premios = [] }, icono) {
+  return Array.from({ length: sellosTotal }, (_, i) => {
+    if (i < sellos) return SIMBOLOS[icono] ?? SIMBOLOS.circulo;
+    return premios.some((p) => p.enSello === i + 1) ? '🎁' : '○';
+  }).join(' ');
+}
 
 /** Clase del negocio: lo que se comparte en todas sus tarjetas. */
 export function claseDe(emisor, p) {
   return {
     id: `${emisor}.${p.negocio.id}`,
     issuerName: p.negocio.nombre,
-    // Google exige este campo y rechaza los espacios. Un carácter invisible deja la portada solo con logo y nombre.
-    programName: '\u200B',
+    // El premio final. Google exige este campo y rechaza los espacios: sin premio va un carácter invisible.
+    programName: p.negocio.premio ? `Gana: ${p.negocio.premio}` : '\u200B',
     accountNameLabel: 'Titular',
     classTemplateInfo: {
       cardTemplateOverride: { cardRowTemplateInfos: PORTADA },
-      // Quita la imagen arriba del QR de las clases ya creadas: Google la limita a 20 dp de alto.
-      cardBarcodeSectionDetails: null,
+      cardBarcodeSectionDetails: JUNTO_AL_QR,
     },
     programLogo: imagen(p.logo, `Logo de ${p.negocio.nombre}`),
     hexBackgroundColor: p.negocio.colorFondo,
@@ -48,13 +59,16 @@ export function claseDe(emisor, p) {
 /** Objeto de una tarjeta: titular, sellos, premios y el QR que lee el escáner. */
 export function objetoDe(emisor, p) {
   const { tarjeta } = p;
-  const modulos = [];
+  // Encabezado invisible: la fila de símbolos se entiende sola.
+  const modulos = [{ id: 'sellos', header: '\u200B', body: filaDeSellos(tarjeta, p.negocio.icono) }];
   if (tarjeta.premiosPendientes.length) {
     modulos.push({ id: 'pendientes', header: 'Premios por canjear', body: tarjeta.premiosPendientes.map((x) => x.descripcion).join('\n') });
   }
-  if (tarjeta.proximoPremio) {
-    const { faltan, descripcion } = tarjeta.proximoPremio;
-    modulos.push({ id: 'proximo', header: 'Próximo premio', body: `${descripcion} · ${faltan === 1 ? 'te falta 1 sello' : `te faltan ${faltan} sellos`}` });
+  // Con un solo premio el título ya lo dice. Se muestra si hay varios o si la tarjeta conserva reglas anteriores.
+  const proximo = tarjeta.proximoPremio;
+  if (proximo && (tarjeta.premios?.length !== 1 || proximo.descripcion !== p.negocio.premio)) {
+    const falta = proximo.faltan === 1 ? 'Te falta 1 sello' : `Te faltan ${proximo.faltan} sellos`;
+    modulos.push({ id: 'proximo', header: 'Próximo premio', body: `${falta}: ${proximo.descripcion}` });
   }
   if (p.marcaDarel) modulos.push({ id: 'marca', header: ' ', body: 'Hecho con darel' });
   return {
@@ -67,8 +81,9 @@ export function objetoDe(emisor, p) {
     secondaryLoyaltyPoints: { label: 'Completadas', balance: { int: tarjeta.completadas } },
     barcode: { type: 'QR_CODE', value: p.qr, alternateText: tarjeta.id.slice(0, 8).toUpperCase() },
     textModulesData: modulos,
-    // Los sellos van en la banda ancha (sustituye la foto del negocio). imageModulesData vacío limpia los pases anteriores.
-    ...(p.sellosUrl ? { heroImage: imagen(p.sellosUrl, `${tarjeta.sellos} de ${tarjeta.sellosTotal} sellos`), imageModulesData: [] } : {}),
+    // Quita las imágenes de sellos de los pases creados con diseños anteriores.
+    imageModulesData: [],
+    heroImage: null,
   };
 }
 
@@ -78,6 +93,8 @@ export function crearWalletGoogle({ emisor, cuenta, logoPorDefecto, origenWeb, h
     return { activo: false, enlaceGuardar: falta, actualizar: async () => {} };
   }
   let token = null;
+  // Última clase enviada por negocio: si no cambió, no se vuelve a mandar y el botón responde antes.
+  const clases = new Map();
 
   async function accessToken() {
     if (token && token.vence > ahora() + 60_000) return token.valor;
@@ -120,11 +137,15 @@ export function crearWalletGoogle({ emisor, cuenta, logoPorDefecto, origenWeb, h
       const datos = { ...p, logo };
       try {
         const clase = claseDe(emisor, datos);
-        await guardar('loyaltyClass', clase).catch((err) => {
-          if (!err.message.includes('program name')) throw err;
-          console.warn('Google no aceptó el título invisible; se usa el nombre del negocio.');
-          return guardar('loyaltyClass', { ...clase, programName: datos.negocio.nombre });
-        });
+        const huella = JSON.stringify(clase);
+        if (clases.get(clase.id) !== huella) {
+          await guardar('loyaltyClass', clase).catch((err) => {
+            if (!err.message.includes('program name')) throw err;
+            console.warn('Google no aceptó el título invisible; se usa el nombre del negocio.');
+            return guardar('loyaltyClass', { ...clase, programName: datos.negocio.nombre });
+          });
+          clases.set(clase.id, huella);
+        }
         const objeto = objetoDe(emisor, datos);
         await guardar('loyaltyObject', objeto);
         const iat = Math.floor(ahora() / 1000);

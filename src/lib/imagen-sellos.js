@@ -1,4 +1,4 @@
-// Sellos del pase, como imagen de la banda ancha de la tarjeta. Se dibuja en SVG y se entrega en PNG.
+// Sellos del pase, como fila que va arriba del QR. Se dibuja en SVG y se entrega en PNG.
 // El fondo es el color de la tarjeta para que no se note el borde de la imagen.
 // La tipografía viene de dejavu-fonts-ttf porque la imagen de Docker no trae fuentes instaladas.
 import { Resvg } from '@resvg/resvg-js';
@@ -8,8 +8,9 @@ import { dirname, join } from 'node:path';
 const fuentes = join(dirname(createRequire(import.meta.url).resolve('dejavu-fonts-ttf/package.json')), 'ttf');
 const FONT_FILES = [join(fuentes, 'DejaVuSans-Bold.ttf')];
 
-const ANCHO = 1032;
-const ALTO = 336;
+// Tamaño que Google pide para ocupar todo el ancho arriba del QR (20:1).
+const ANCHO = 1600;
+const ALTO = 80;
 
 // Trazos en una caja de 24 × 24, uno por icono que admite el editor. Los que faltan usan la palomita.
 const TRAZOS = {
@@ -29,27 +30,23 @@ export function tintaSobre(color) {
 
 export function svgSellos({ color, icono, total, sellos, premios = [] }) {
   const tinta = tintaSobre(color);
-  const columnas = total <= 5 ? total : Math.ceil(total / 2);
-  const filas = Math.ceil(total / columnas);
-  const pasoX = ANCHO / columnas;
-  const pasoY = ALTO / filas;
-  const r = Math.min(pasoX, pasoY) * 0.4;
+  // Una sola fila centrada; la separación se ajusta para que quepan de 3 a 10 sellos.
+  const paso = Math.min(ANCHO / total, 120);
+  const r = 38;
   const conPremio = new Set(premios.map((p) => p.enSello));
   const trazo = (d, x, y, tam, stroke, opacidad = 1) =>
     `<path d="${d}" transform="translate(${x - tam / 2} ${y - tam / 2}) scale(${tam / 24})" fill="none" stroke="${stroke}" opacity="${opacidad}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
 
   let dibujo = '';
   for (let i = 0; i < total; i++) {
-    const fila = Math.floor(i / columnas);
-    const enFila = Math.min(columnas, total - fila * columnas);
-    const x = ANCHO / 2 + (i - fila * columnas - (enFila - 1) / 2) * pasoX;
-    const y = pasoY * (fila + 0.5);
+    const x = ANCHO / 2 + (i - (total - 1) / 2) * paso;
+    const y = ALTO / 2;
     const premio = conPremio.has(i + 1);
     if (i < sellos) {
       dibujo += `<circle cx="${x}" cy="${y}" r="${r}" fill="${tinta}"/>` + trazo(premio ? REGALO : TRAZOS[icono] ?? TRAZOS.circulo, x, y, r * 1.1, color);
     } else {
-      dibujo += `<circle cx="${x}" cy="${y}" r="${r - 2}" fill="none" stroke="${tinta}" stroke-width="3" opacity="0.4"/>`;
-      dibujo += premio ? trazo(REGALO, x, y, r * 1.1, tinta) : trazo(TRAZOS[icono] ?? TRAZOS.circulo, x, y, r * 1.1, tinta, 0.4);
+      dibujo += `<circle cx="${x}" cy="${y}" r="${r - 2}" fill="none" stroke="${tinta}" stroke-width="4" opacity="0.55"/>`;
+      dibujo += premio ? trazo(REGALO, x, y, r * 1.1, tinta) : trazo(TRAZOS[icono] ?? TRAZOS.circulo, x, y, r * 1.1, tinta, 0.55);
     }
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${ANCHO}" height="${ALTO}"><rect width="${ANCHO}" height="${ALTO}" fill="${color}"/>${dibujo}</svg>`;
