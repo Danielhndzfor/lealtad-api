@@ -15,12 +15,26 @@ export function firmarJwt(payload, clavePrivada) {
 const texto = (valor) => ({ defaultValue: { language: 'es-MX', value: valor } });
 const imagen = (uri, descripcion) => ({ sourceUri: { uri }, contentDescription: texto(descripcion) });
 
+// Portada del pase: titular y sellos arriba, próximo premio debajo.
+const campo = (fieldPath) => ({ firstValue: { fields: [{ fieldPath }] } });
+const PORTADA = [
+  { twoItems: { startItem: campo('object.accountName'), endItem: campo('object.loyaltyPoints.balance') } },
+  { oneItem: { item: campo("object.textModulesData['proximo']") } },
+];
+
 /** Clase del negocio: lo que se comparte en todas sus tarjetas. */
 export function claseDe(emisor, p) {
   return {
     id: `${emisor}.${p.negocio.id}`,
     issuerName: p.negocio.nombre,
-    programName: p.negocio.programa,
+    // Si el programa se llama igual que el negocio, el pase repetiría el nombre.
+    programName: p.negocio.programa === p.negocio.nombre ? 'Tarjeta de sellos' : p.negocio.programa,
+    accountNameLabel: 'Titular',
+    classTemplateInfo: {
+      cardTemplateOverride: { cardRowTemplateInfos: PORTADA },
+      // Los sellos van justo arriba del QR.
+      cardBarcodeSectionDetails: { firstTopDetail: { fieldSelector: { fields: [{ fieldPath: "object.imageModulesData['sellos']" }] } } },
+    },
     programLogo: imagen(p.logo, `Logo de ${p.negocio.nombre}`),
     hexBackgroundColor: p.negocio.colorFondo,
     reviewStatus: 'UNDER_REVIEW',
@@ -53,6 +67,7 @@ export function objetoDe(emisor, p) {
     secondaryLoyaltyPoints: { label: 'Completadas', balance: { int: tarjeta.completadas } },
     barcode: { type: 'QR_CODE', value: p.qr, alternateText: tarjeta.id.slice(0, 8).toUpperCase() },
     textModulesData: modulos,
+    ...(p.sellosUrl ? { imageModulesData: [{ id: 'sellos', mainImage: imagen(p.sellosUrl, `${tarjeta.sellos} de ${tarjeta.sellosTotal} sellos`) }] } : {}),
   };
 }
 

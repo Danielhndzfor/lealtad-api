@@ -1,10 +1,32 @@
 // Une la tarjeta de la base con los pases de wallet.
+import { config } from '../config.js';
+import { hmac, sha256 } from '../security.js';
 import { suscripcionDe, vistaTarjeta } from './dominio.js';
 import { crearWalletGoogle } from './wallet-google.js';
 
 export function crearWallet(config) {
   const g = config.wallet.google;
   return { google: crearWalletGoogle(g ? { ...g, origenWeb: new URL(config.webUrl).origin } : {}) };
+}
+
+/** Lo que dibuja la imagen de sellos. */
+export async function datosSellos(db, tarjetaId) {
+  const t = await db.una(
+    `SELECT p.color_fondo AS color, p.icono FROM tarjetas t JOIN programas p ON p.negocio_id = t.negocio_id WHERE t.id = $1`,
+    [tarjetaId],
+  );
+  if (!t) return null;
+  const v = await vistaTarjeta(db, tarjetaId);
+  return { color: t.color, icono: t.icono, total: v.sellosTotal, sellos: v.sellos, premios: v.premios };
+}
+
+export const firmaSellos = (tarjetaId) => hmac(`sellos|${tarjetaId}`).slice(0, 32);
+
+/** Dirección pública de la imagen. Cambia con cada sello para que Google no use la copia anterior. */
+async function urlSellos(db, tarjetaId) {
+  if (!config.apiUrl) return null;
+  const version = sha256(JSON.stringify(await datosSellos(db, tarjetaId))).slice(0, 12);
+  return `${config.apiUrl}/img/sellos/${tarjetaId}/${firmaSellos(tarjetaId)}.png?v=${version}`;
 }
 
 /** Todo lo que un pase necesita saber de una tarjeta, respetando el paquete del negocio. */
@@ -27,6 +49,7 @@ export async function cargarPase(db, tarjetaId) {
     qr: t.qr_token,
     marcaDarel: !funciones.includes('sin_marca'),
     enlaces,
+    sellosUrl: await urlSellos(db, tarjetaId),
     negocio: {
       id: t.negocio_id, nombre: t.nombre, programa: t.programa, colorFondo: t.colorFondo, logoUrl: t.logoUrl,
       fotoUrl: funciones.includes('foto') ? t.fotoUrl : null,

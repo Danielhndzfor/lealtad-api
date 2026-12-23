@@ -10,9 +10,10 @@ import { BusinessException, manejadorDeErrores } from './errors.js';
 import { documentar, montar } from './http.js';
 import { crearAlmacen } from './lib/almacen.js';
 import { crearStripe, webhookStripe } from './lib/stripe.js';
-import { crearWallet } from './lib/wallet.js';
-import { ETIQUETAS, RUTAS } from './routes/index.js';
+import { crearWallet, datosSellos, firmaSellos } from './lib/wallet.js';
+import { pngSellos } from './lib/imagen-sellos.js';
 import { iguales } from './security.js';
+import { ETIQUETAS, RUTAS } from './routes/index.js';
 
 // La documentación carga Scalar desde jsDelivr, así que solo ahí se relaja la política.
 const cspDocs = helmet.contentSecurityPolicy({
@@ -108,6 +109,16 @@ export function createApp({ db, mail, almacen = crearAlmacen(null), wallet = cre
       'X-Content-Type-Options': 'nosniff',
     });
     img.cuerpo.pipe(res);
+  });
+
+  // Sellos con fecha del pase. La firma evita que alguien pida tarjetas ajenas.
+  app.get('/img/sellos/:tarjetaId/:archivo', async (req, res) => {
+    const { tarjetaId, archivo } = req.params;
+    if (!/^[0-9a-f-]{36}$/.test(tarjetaId) || !iguales(archivo, `${firmaSellos(tarjetaId)}.png`)) throw new BusinessException('GEN-003');
+    const datos = await datosSellos(db, tarjetaId);
+    if (!datos) throw new BusinessException('GEN-003');
+    res.set({ 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400', 'Cross-Origin-Resource-Policy': 'cross-origin' });
+    res.send(pngSellos(datos));
   });
 
   // El webhook necesita el cuerpo sin tocar para verificar la firma, así que va antes del JSON.

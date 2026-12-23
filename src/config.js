@@ -32,6 +32,10 @@ export const config = {
   port: Number(env.PORT) || 3000,
   corsOrigins: lista(env.CORS_ORIGIN),
   webUrl: env.PUBLIC_WEB_URL || 'http://localhost:5173',
+  // Dirección pública de la API, para las imágenes que descarga Google. Debe ser https.
+  apiUrl: [env.PUBLIC_API_URL, env.R2_PUBLIC_URL, env.RAILWAY_PUBLIC_DOMAIN && `https://${env.RAILWAY_PUBLIC_DOMAIN}`]
+    .map((u) => URL.parse(u || ''))
+    .find((u) => u?.protocol === 'https:' && !u.hostname.endsWith('.r2.cloudflarestorage.com'))?.origin ?? null,
   secreto: env.APP_SECRET || '',
   trustProxy: Number(env.TRUST_PROXY) || 0,
   docs: {
