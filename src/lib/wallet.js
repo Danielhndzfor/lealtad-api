@@ -25,7 +25,8 @@ export const firmaSellos = (tarjetaId) => hmac(`sellos|${tarjetaId}`).slice(0, 3
 /** Dirección pública de la imagen. Cambia con cada sello para que Google no use la copia anterior. */
 async function urlSellos(db, tarjetaId) {
   if (!config.apiUrl) return null;
-  const version = sha256(JSON.stringify(await datosSellos(db, tarjetaId))).slice(0, 12);
+  // 'v2' es la versión del dibujo: súbela al cambiarlo para que no se quede la imagen guardada.
+  const version = sha256(`v2|${JSON.stringify(await datosSellos(db, tarjetaId))}`).slice(0, 12);
   return `${config.apiUrl}/img/sellos/${tarjetaId}/${firmaSellos(tarjetaId)}.png?v=${version}`;
 }
 

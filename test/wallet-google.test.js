@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createVerify, generateKeyPairSync } from 'node:crypto';
 import { describe, test } from 'node:test';
-import { crearWalletGoogle, objetoDe } from '../src/lib/wallet-google.js';
+import { claseDe, crearWalletGoogle, objetoDe } from '../src/lib/wallet-google.js';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
 const cuenta = { client_email: 'wallet@proyecto.iam.gserviceaccount.com', private_key: privateKey };
@@ -91,4 +91,11 @@ describe('Google Wallet', () => {
     assert.equal(w.activo, false);
     await assert.rejects(() => w.enlaceGuardar(pase()), { codigo: 'WAL-001' });
   });
+});
+
+test('los sellos van en la banda ancha, no en la franja de 20 dp arriba del QR', () => {
+  const o = objetoDe(EMISOR, { ...pase(), sellosUrl: 'https://api.example/s.png' });
+  assert.equal(o.heroImage.sourceUri.uri, 'https://api.example/s.png');
+  assert.deepEqual(o.imageModulesData, []);
+  assert.equal(claseDe(EMISOR, { ...pase(), logo: 'https://api.example/l.png' }).classTemplateInfo.cardBarcodeSectionDetails, null);
 });

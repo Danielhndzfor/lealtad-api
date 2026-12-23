@@ -1,4 +1,4 @@
-// Sellos del pase, como imagen que va arriba del QR. Se dibuja en SVG y se entrega en PNG.
+// Sellos del pase, como imagen de la banda ancha de la tarjeta. Se dibuja en SVG y se entrega en PNG.
 // El fondo es el color de la tarjeta para que no se note el borde de la imagen.
 // La tipografía viene de dejavu-fonts-ttf porque la imagen de Docker no trae fuentes instaladas.
 import { Resvg } from '@resvg/resvg-js';
@@ -49,9 +49,7 @@ export function svgSellos({ color, icono, total, sellos, premios = [] }) {
       dibujo += `<circle cx="${x}" cy="${y}" r="${r}" fill="${tinta}"/>` + trazo(premio ? REGALO : TRAZOS[icono] ?? TRAZOS.circulo, x, y, r * 1.1, color);
     } else {
       dibujo += `<circle cx="${x}" cy="${y}" r="${r - 2}" fill="none" stroke="${tinta}" stroke-width="3" opacity="0.4"/>`;
-      dibujo += premio
-        ? trazo(REGALO, x, y, r, tinta)
-        : `<text x="${x}" y="${y + r * 0.18}" text-anchor="middle" font-family="DejaVu Sans" font-weight="bold" font-size="${r * 0.52}" fill="${tinta}" opacity="0.4">${i + 1}</text>`;
+      dibujo += premio ? trazo(REGALO, x, y, r * 1.1, tinta) : trazo(TRAZOS[icono] ?? TRAZOS.circulo, x, y, r * 1.1, tinta, 0.4);
     }
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${ANCHO}" height="${ALTO}"><rect width="${ANCHO}" height="${ALTO}" fill="${color}"/>${dibujo}</svg>`;

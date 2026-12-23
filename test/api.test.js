@@ -12,7 +12,7 @@ if (activo) {
     DB_HOST: '127.0.0.1',
     DB_PORT: process.env.TEST_DB_PORT,
     DB_USER: 'postgres',
-    DB_PASSWORD: '',
+    DB_PASSWORD: process.env.TEST_DB_PASSWORD ?? '',
     DB_NAME: 'lealtad_test',
     APP_SECRET: 'secreto-solo-para-pruebas-0123456789abcdef',
     CORS_ORIGIN: 'http://localhost:5173',
@@ -258,6 +258,16 @@ describe('API de lealtad', { skip: !activo && 'define TEST_DB_PORT' }, () => {
     const bit = await api('GET', '/api/admin/bitacora', { token });
     const texto = JSON.stringify(bit.body);
     assert.ok(bit.body.registros.length > 0);
+    // Prueba: de 1 a 30 días, y nunca encima de un paquete pagado vigente.
+    const prueba = (body) => api('POST', `/api/admin/negocios/${luna.id}/prueba`, { token, body });
+    assert.deepEqual(error(await prueba({ paquete: 'pro', dias: 31 })), [400, 'GEN-001']);
+    assert.deepEqual(error(await prueba({ paquete: 'pro', dias: 0 })), [400, 'GEN-001']);
+    const dada = await prueba({ paquete: 'pro', dias: 30 });
+    assert.equal(dada.status, 201, JSON.stringify(dada.body));
+    const fila = await db.una(`SELECT es_prueba AS prueba, vence_en - current_date AS dias FROM suscripciones WHERE negocio_id = $1 ORDER BY secuencia DESC LIMIT 1`, [luna.id]);
+    assert.deepEqual(fila, { prueba: true, dias: 30 });
+    await api('PUT', `/api/admin/negocios/${luna.id}/suscripcion`, { token, body: { paquete: 'crece', venceEn: '2099-01-01' } });
+    assert.deepEqual(error(await prueba({ paquete: 'pro', dias: 5 })), [409, 'PLAN-004']);
     for (const secreto of ['ana@example.com', 'a@example.com', 'hash_password', '4421234567', qr]) assert.ok(!texto.includes(secreto), secreto);
     await api('PATCH', `/api/admin/negocios/${luna.id}`, { token, body: { estado: 'activo' } });
   });

@@ -23,6 +23,7 @@ export const ERRORES = {
   'PLAN-001': def(403, 'FUNCION_NO_INCLUIDA', 'El paquete no incluye esta función'),
   'PLAN-002': def(403, 'LIMITE_DE_PERSONAL', 'El paquete no permite más personal'),
   'PLAN-003': def(403, 'LIMITE_DE_CLIENTES', 'El negocio no puede registrar más clientes por ahora'),
+  'PLAN-004': def(409, 'PAQUETE_PAGADO_VIGENTE', 'El negocio tiene un paquete pagado vigente: la prueba lo reemplazaría'),
   'EQP-001': def(404, 'MIEMBRO_NO_ENCONTRADO', 'No encontramos a esa persona en el equipo'),
   'EQP-002': def(409, 'YA_ES_MIEMBRO', 'Esa persona ya forma parte del equipo'),
   'IMG-001': def(503, 'ALMACEN_NO_CONFIGURADO', 'La subida de imágenes no está disponible por ahora'),

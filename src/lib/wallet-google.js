@@ -27,13 +27,13 @@ export function claseDe(emisor, p) {
   return {
     id: `${emisor}.${p.negocio.id}`,
     issuerName: p.negocio.nombre,
-    // Si el programa se llama igual que el negocio, el pase repetiría el nombre.
-    programName: p.negocio.programa === p.negocio.nombre ? 'Tarjeta de sellos' : p.negocio.programa,
+    // Google exige este campo; va en blanco para que la portada muestre solo el logo y el nombre del negocio.
+    programName: ' ',
     accountNameLabel: 'Titular',
     classTemplateInfo: {
       cardTemplateOverride: { cardRowTemplateInfos: PORTADA },
-      // Los sellos van justo arriba del QR.
-      cardBarcodeSectionDetails: { firstTopDetail: { fieldSelector: { fields: [{ fieldPath: "object.imageModulesData['sellos']" }] } } },
+      // Quita la imagen arriba del QR de las clases ya creadas: Google la limita a 20 dp de alto.
+      cardBarcodeSectionDetails: null,
     },
     programLogo: imagen(p.logo, `Logo de ${p.negocio.nombre}`),
     hexBackgroundColor: p.negocio.colorFondo,
@@ -67,7 +67,8 @@ export function objetoDe(emisor, p) {
     secondaryLoyaltyPoints: { label: 'Completadas', balance: { int: tarjeta.completadas } },
     barcode: { type: 'QR_CODE', value: p.qr, alternateText: tarjeta.id.slice(0, 8).toUpperCase() },
     textModulesData: modulos,
-    ...(p.sellosUrl ? { imageModulesData: [{ id: 'sellos', mainImage: imagen(p.sellosUrl, `${tarjeta.sellos} de ${tarjeta.sellosTotal} sellos`) }] } : {}),
+    // Los sellos van en la banda ancha (sustituye la foto del negocio). imageModulesData vacío limpia los pases anteriores.
+    ...(p.sellosUrl ? { heroImage: imagen(p.sellosUrl, `${tarjeta.sellos} de ${tarjeta.sellosTotal} sellos`), imageModulesData: [] } : {}),
   };
 }
 

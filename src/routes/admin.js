@@ -1,6 +1,7 @@
 // Panel interno de darel.
 import { z } from 'zod';
 import { BusinessException } from '../errors.js';
+import { suscripcionDe } from '../lib/dominio.js';
 import { id, obj, texto } from './campos.js';
 
 const tag = 'Admin darel';
@@ -79,6 +80,29 @@ export default [
         if (!r.rowCount) throw new BusinessException('NEG-001');
       });
       return { mensaje: 'Suscripción asignada' };
+    },
+  },
+  {
+    metodo: 'post', ruta: '/api/admin/negocios/:id/prueba', tag, acceso: 'admin.negocios', estado: 201,
+    resumen: 'Dar un periodo de prueba', descripcion: 'Activa un paquete de 1 a 30 días contados desde hoy. No se permite si hay un paquete pagado vigente.',
+    params: id,
+    body: obj({ paquete: texto(20), dias: z.int().min(1).max(30) }),
+    errores: ['NEG-001', 'PLAN-004'],
+    ejemplo: { mensaje: 'Prueba activada', venceEn: '2026-12-28' },
+    async manejar({ db, sesion, params, body }) {
+      return db.tx(sesion.usuarioId, async (t) => {
+        const actual = await suscripcionDe(t, params.id);
+        if (actual.vigente && !actual.esPrueba) throw new BusinessException('PLAN-004');
+        const s = await t.una(
+          `INSERT INTO suscripciones (negocio_id, paquete_id, vence_en, es_prueba)
+           SELECT n.id, k.id, (now() AT TIME ZONE n.zona_horaria)::date + $3::int, true
+             FROM negocios n, paquetes k WHERE n.id = $1 AND k.codigo = $2
+           RETURNING vence_en AS "venceEn"`,
+          [params.id, body.paquete, body.dias],
+        );
+        if (!s) throw new BusinessException('NEG-001');
+        return { mensaje: 'Prueba activada', venceEn: s.venceEn };
+      });
     },
   },
   {
