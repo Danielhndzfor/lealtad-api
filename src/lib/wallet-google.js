@@ -27,8 +27,8 @@ export function claseDe(emisor, p) {
   return {
     id: `${emisor}.${p.negocio.id}`,
     issuerName: p.negocio.nombre,
-    // Google exige este campo; va en blanco para que la portada muestre solo el logo y el nombre del negocio.
-    programName: ' ',
+    // Google exige este campo y rechaza los espacios. Un carácter invisible deja la portada solo con logo y nombre.
+    programName: '\u200B',
     accountNameLabel: 'Titular',
     classTemplateInfo: {
       cardTemplateOverride: { cardRowTemplateInfos: PORTADA },
@@ -119,7 +119,12 @@ export function crearWalletGoogle({ emisor, cuenta, logoPorDefecto, origenWeb, h
       if (!logo) throw new BusinessException('WAL-002');
       const datos = { ...p, logo };
       try {
-        await guardar('loyaltyClass', claseDe(emisor, datos));
+        const clase = claseDe(emisor, datos);
+        await guardar('loyaltyClass', clase).catch((err) => {
+          if (!err.message.includes('program name')) throw err;
+          console.warn('Google no aceptó el título invisible; se usa el nombre del negocio.');
+          return guardar('loyaltyClass', { ...clase, programName: datos.negocio.nombre });
+        });
         const objeto = objetoDe(emisor, datos);
         await guardar('loyaltyObject', objeto);
         const iat = Math.floor(ahora() / 1000);

@@ -69,6 +69,19 @@ describe('Google Wallet', () => {
     await assert.rejects(() => crear(sim).enlaceGuardar(p), { codigo: 'WAL-002' });
   });
 
+  test('si Google rechaza el título invisible, usa el nombre del negocio', async () => {
+    const sim = simulador(TOKEN);
+    const titulos = [];
+    const http = async (url, op = {}) => {
+      if (!String(url).endsWith('/loyaltyClass')) return sim.http(url, op);
+      titulos.push(JSON.parse(op.body).programName);
+      const ok = titulos.length > 1;
+      return { ok, status: ok ? 200 : 400, json: async () => ({}), text: async () => 'LoyaltyClass cannot be created without a program name.' };
+    };
+    await crearWalletGoogle({ emisor: EMISOR, cuenta, origenWeb: 'https://lealtad.darel.mx', http }).enlaceGuardar(pase());
+    assert.deepEqual(titulos, ['\u200B', 'Café Luna']);
+  });
+
   test('un error de Google se traduce a WAL-003 sin filtrar su texto', async () => {
     const sim = simulador({ ...TOKEN, 'POST /walletobjects/v1/loyaltyClass': { status: 500 } });
     await assert.rejects(() => crear(sim).enlaceGuardar(pase()), { codigo: 'WAL-003' });
